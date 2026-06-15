@@ -1,15 +1,12 @@
-# Gemini models
-GEMINI_EMBEDDING_MODEL = "models/gemini-embedding-001"
-GEMINI_CHAT_MODEL = "gemini-2.5-flash"
-EMBEDDING_DIMENSIONS = 1536
-
-# Embedding task types
-TASK_TYPE_DOCUMENT = "RETRIEVAL_DOCUMENT"
-TASK_TYPE_QUERY = "RETRIEVAL_QUERY"
+# Models
+GEMINI_CHAT_MODEL = "gemini-2.5-flash-lite"
+HF_EMBEDDING_MODEL = "BAAI/bge-base-en-v1.5"
+EMBEDDING_DIMENSIONS = 768
+BGE_QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: "
 
 # Retrieval
-DEFAULT_MATCH_THRESHOLD = 0.72
-DEFAULT_MATCH_COUNT = 3
+DEFAULT_MATCH_THRESHOLD = 0.55
+DEFAULT_MATCH_COUNT = 5
 MAX_EMBED_BATCH_SIZE = 20
 
 # Answer quality

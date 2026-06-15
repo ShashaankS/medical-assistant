@@ -1,68 +1,60 @@
 import asyncio
+from collections import OrderedDict
+from functools import partial
 
-from google.genai import types
+from sentence_transformers import SentenceTransformer
 
-from app.constants import (
-    EMBEDDING_DIMENSIONS,
-    GEMINI_EMBEDDING_MODEL,
-    MAX_EMBED_BATCH_SIZE,
-    TASK_TYPE_DOCUMENT,
-    TASK_TYPE_QUERY,
-)
-from app.core.gemini_client import get_gemini_client
+from app.constants import BGE_QUERY_INSTRUCTION, HF_EMBEDDING_MODEL, MAX_EMBED_BATCH_SIZE
 
-_MAX_RETRIES = 3
-_RETRY_DELAY = 2.0
+_QUERY_CACHE_SIZE = 512
+
+_model: SentenceTransformer | None = None
+_query_cache: OrderedDict[str, list[float]] = OrderedDict()
 
 
-async def _embed_batch_with_retry(batch: list[str], task_type: str) -> list[list[float]]:
-    client = get_gemini_client()
-    for attempt in range(_MAX_RETRIES):
-        try:
-            result = await client.aio.models.embed_content(
-                model=GEMINI_EMBEDDING_MODEL,
-                contents=batch,
-                config=types.EmbedContentConfig(
-                    task_type=task_type,
-                    output_dimensionality=EMBEDDING_DIMENSIONS,
-                ),
-            )
-            return [e.values for e in result.embeddings]
-        except Exception as exc:
-            is_rate_limit = "429" in str(exc) or "quota" in str(exc).lower() or "rate" in str(exc).lower()
-            if is_rate_limit and attempt < _MAX_RETRIES - 1:
-                await asyncio.sleep(_RETRY_DELAY)
-                continue
-            raise
-    raise RuntimeError("Embedding failed after maximum retries")
+def get_embedding_model() -> SentenceTransformer:
+    global _model
+    if _model is None:
+        _model = SentenceTransformer(HF_EMBEDDING_MODEL)
+    return _model
+
+
+def _encode_sync(texts: list[str]) -> list[list[float]]:
+    return get_embedding_model().encode(texts, normalize_embeddings=True, show_progress_bar=False).tolist()
+
+
+def _cache_get(key: str) -> list[float] | None:
+    if key in _query_cache:
+        _query_cache.move_to_end(key)
+        return _query_cache[key]
+    return None
+
+
+def _cache_put(key: str, value: list[float]) -> None:
+    _query_cache[key] = value
+    _query_cache.move_to_end(key)
+    if len(_query_cache) > _QUERY_CACHE_SIZE:
+        _query_cache.popitem(last=False)
 
 
 async def embed_documents(texts: list[str]) -> list[list[float]]:
+    loop = asyncio.get_running_loop()
     all_embeddings: list[list[float]] = []
     for i in range(0, len(texts), MAX_EMBED_BATCH_SIZE):
         batch = texts[i: i + MAX_EMBED_BATCH_SIZE]
-        embeddings = await _embed_batch_with_retry(batch, TASK_TYPE_DOCUMENT)
+        embeddings = await loop.run_in_executor(None, _encode_sync, batch)
         all_embeddings.extend(embeddings)
     return all_embeddings
 
 
 async def embed_query(text: str) -> list[float]:
-    client = get_gemini_client()
-    for attempt in range(_MAX_RETRIES):
-        try:
-            result = await client.aio.models.embed_content(
-                model=GEMINI_EMBEDDING_MODEL,
-                contents=text,
-                config=types.EmbedContentConfig(
-                    task_type=TASK_TYPE_QUERY,
-                    output_dimensionality=EMBEDDING_DIMENSIONS,
-                ),
-            )
-            return result.embeddings[0].values
-        except Exception as exc:
-            is_rate_limit = "429" in str(exc) or "quota" in str(exc).lower() or "rate" in str(exc).lower()
-            if is_rate_limit and attempt < _MAX_RETRIES - 1:
-                await asyncio.sleep(_RETRY_DELAY)
-                continue
-            raise
-    raise RuntimeError("Query embedding failed after maximum retries")
+    cached = _cache_get(text)
+    if cached is not None:
+        return cached
+
+    loop = asyncio.get_running_loop()
+    prefixed = f"{BGE_QUERY_INSTRUCTION}{text}"
+    embeddings = await loop.run_in_executor(None, _encode_sync, [prefixed])
+    result = embeddings[0]
+    _cache_put(text, result)
+    return result

@@ -16,5 +16,6 @@ async def get_client() -> AsyncClient:
 async def close_client() -> None:
     global _client
     if _client is not None:
-        await _client.aclose()
+        if hasattr(_client, "aclose"):
+            await _client.aclose()
         _client = None

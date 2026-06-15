@@ -1,15 +1,14 @@
+import logging
 import re
 
 from fastapi import HTTPException
-from google.genai import types
+from langchain_core.messages import HumanMessage, SystemMessage
 
-from app.constants import (
-    GEMINI_CHAT_MODEL,
-    MAX_ANSWER_SENTENCES,
-    NOT_ENOUGH_INFO_RESPONSE,
-)
+from app.constants import MAX_ANSWER_SENTENCES, NOT_ENOUGH_INFO_RESPONSE
 from app.core.gemini_client import get_gemini_client
-from app.core.guardrails import enforce_max_sentences
+from app.core.guardrails import enforce_max_sentences, validate_citation
+
+logger = logging.getLogger(__name__)
 
 _SYSTEM_INSTRUCTION = (
     "You are a clinical coding assistant for UAE healthcare providers.\n"
@@ -18,8 +17,9 @@ _SYSTEM_INSTRUCTION = (
     "Your answer must be a maximum of 4 sentences.\n"
     "You must end every answer with exactly this format on a new line:\n"
     "[Source: <source name>, Section: <section name>, Page: <page number>]\n"
-    "If the excerpts do not contain enough information to answer, respond with exactly:\n"
+    "If the excerpts contain NO information relevant to the question whatsoever, respond with exactly:\n"
     "INSUFFICIENT_CONTEXT\n"
+    "If the excerpts contain partial or related information, use it to answer as completely as possible.\n"
     "Never invent clinical rules, thresholds, code requirements, or audit criteria."
 )
 
@@ -58,39 +58,40 @@ async def synthesize(
     context_type: str = "general",
 ) -> dict:
     context = _build_context(chunks)
-    prompt = f"Question: {question}\n\nGuideline Excerpts:\n{context}"
+    messages = [
+        SystemMessage(content=_SYSTEM_INSTRUCTION),
+        HumanMessage(content=f"Question: {question}\n\nGuideline Excerpts:\n{context}"),
+    ]
 
     try:
-        client = get_gemini_client()
-        response = await client.aio.models.generate_content(
-            model=GEMINI_CHAT_MODEL,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=_SYSTEM_INSTRUCTION,
-                max_output_tokens=300,
-                temperature=0.1,
-            ),
-        )
-        response_text = response.text.strip()
+        response = await get_gemini_client().ainvoke(messages)
+        response_text = response.content.strip()
+        logger.info("Gemini raw response: %r", response_text[:200])
     except Exception as exc:
         raise HTTPException(status_code=502, detail="Synthesis failed") from exc
 
     if response_text == "INSUFFICIENT_CONTEXT":
         return {"answer": NOT_ENOUGH_INFO_RESPONSE, "citation": None}
 
-    citation = _parse_citation(response_text)
-    if citation is None:
-        raise HTTPException(
-            status_code=500,
-            detail="Citation extraction failed — response did not follow required format",
-        )
-
-    citation_line_match = _CITATION_PATTERN.search(response_text)
-    if citation_line_match:
-        answer_text = response_text[: citation_line_match.start()].strip()
+    citation_match = _CITATION_PATTERN.search(response_text)
+    if citation_match:
+        citation = {
+            "source": citation_match.group(1).strip(),
+            "section": citation_match.group(2).strip(),
+            "page": int(citation_match.group(3).strip()),
+        }
+        answer_text = response_text[: citation_match.start()].strip()
     else:
+        citation = None
         answer_text = response_text
 
     answer_text = enforce_max_sentences(answer_text, MAX_ANSWER_SENTENCES)
+
+    if citation is None or not validate_citation(citation):
+        logger.warning(
+            "Citation missing or invalid — returning answer without citation. response=%r",
+            response_text[:200],
+        )
+        return {"answer": answer_text, "citation": None}
 
     return {"answer": answer_text, "citation": citation}

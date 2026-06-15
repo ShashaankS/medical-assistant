@@ -16,7 +16,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from app.constants import (
-    GEMINI_EMBEDDING_MODEL,
+    HF_EMBEDDING_MODEL,
     GUIDELINE_TYPE_EM,
     GUIDELINE_TYPE_HAAD,
     GUIDELINE_TYPE_JAWDA,
@@ -29,10 +29,9 @@ from app.constants import (
     WEIGHT_HAAD,
     WEIGHT_JAWDA,
 )
-from app.core.gemini_client import get_gemini_client
 from app.db.client import close_client, get_client
 from app.ingestion.chunker import chunk_pages
-from app.ingestion.embedder import embed_documents
+from app.ingestion.embedder import embed_documents, get_embedding_model
 from app.ingestion.pdf_parser import parse_pdf
 
 _DOCUMENT_MAP = {
@@ -57,7 +56,8 @@ def _resolve_document_meta(filename: str) -> tuple[str, str, float]:
 
 
 async def main() -> None:
-    get_gemini_client()
+    print(f"Loading embedding model: {HF_EMBEDDING_MODEL}")
+    get_embedding_model()
 
     documents_dir = os.path.join(os.path.dirname(__file__), "..", "documents")
     documents_dir = os.path.abspath(documents_dir)

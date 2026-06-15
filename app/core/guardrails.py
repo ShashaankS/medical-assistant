@@ -1,3 +1,4 @@
+import logging
 import re
 
 from app.constants import (
@@ -7,13 +8,21 @@ from app.constants import (
     SOURCE_AMA_2021,
 )
 
+logger = logging.getLogger(__name__)
+
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
 
 
 def check_retrieval_confidence(chunks: list[dict]) -> bool:
     if not chunks:
+        logger.debug("GUARDRAILS: no chunks")
         return False
-    return any(chunk.get("similarity", 0.0) >= DEFAULT_MATCH_THRESHOLD for chunk in chunks)
+    best = max(c.get("similarity", 0.0) for c in chunks)
+    logger.debug(
+        "GUARDRAILS: best=%.3f threshold=%.3f pass=%s",
+        best, DEFAULT_MATCH_THRESHOLD, best >= DEFAULT_MATCH_THRESHOLD,
+    )
+    return best >= DEFAULT_MATCH_THRESHOLD
 
 
 def count_sentences(text: str) -> int:

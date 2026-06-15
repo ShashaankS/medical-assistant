@@ -1,5 +1,8 @@
+from transformers import AutoTokenizer
+
 from app.constants import (
     AMA_2021_CPT_CODES,
+    HF_EMBEDDING_MODEL,
     SOURCE_AMA_2021,
     WEIGHT_AMA_2021,
     WEIGHT_DEFAULT,
@@ -9,9 +12,18 @@ _CHUNK_MAX_TOKENS = 400
 _CHUNK_OVERLAP_TOKENS = 50
 _MIN_CHUNK_TOKENS = 50
 
+_tokenizer: AutoTokenizer | None = None
+
+
+def _get_tokenizer() -> AutoTokenizer:
+    global _tokenizer
+    if _tokenizer is None:
+        _tokenizer = AutoTokenizer.from_pretrained(HF_EMBEDDING_MODEL)
+    return _tokenizer
+
 
 def _token_count(text: str) -> int:
-    return len(text.split())
+    return len(_get_tokenizer().encode(text, add_special_tokens=False))
 
 
 def _sliding_window(words: list[str], max_tokens: int, overlap: int) -> list[str]:
